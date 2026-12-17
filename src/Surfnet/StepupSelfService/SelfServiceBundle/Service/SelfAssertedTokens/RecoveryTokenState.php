@@ -60,17 +60,14 @@ class RecoveryTokenState
     {
     }
 
-    public function tokenCreatedDuringSecondFactorRegistration(): void
+    public function tokenCreatedDuringSecondFactorRegistration(string $recoveryTokenId): void
     {
-        $this->requestStack->getSession()->set(self::RECOVERY_TOKEN_REGISTRATION_IDENTIFIER, true);
+        $this->requestStack->getSession()->set(self::RECOVERY_TOKEN_REGISTRATION_IDENTIFIER, $recoveryTokenId);
     }
 
-    public function wasRecoveryTokenCreatedDuringSecondFactorRegistration(): bool
+    public function wasRecoveryTokenCreatedDuringSecondFactorRegistration(string $recoveryTokenId): bool
     {
-        if ($this->requestStack->getSession()->has(self::RECOVERY_TOKEN_REGISTRATION_IDENTIFIER)) {
-            return $this->requestStack->getSession()->get(self::RECOVERY_TOKEN_REGISTRATION_IDENTIFIER);
-        }
-        return false;
+        return $this->requestStack->getSession()->get(self::RECOVERY_TOKEN_REGISTRATION_IDENTIFIER) === $recoveryTokenId;
     }
 
     public function retrieveSecret(): SafeStoreSecret
@@ -131,17 +128,28 @@ class RecoveryTokenState
         $this->requestStack->getSession()->remove(self::RECOVERY_TOKEN_RETURN_TO_IDENTIFIER);
     }
 
-    public function getStepUpGiven(): bool
+    public function getStepUpGiven(string $identityId): bool
     {
-        if (!$this->requestStack->getSession()->has(self::RECOVERY_TOKEN_STEP_UP_GIVEN_IDENTIFIER)) {
-            return false;
-        }
-        return $this->requestStack->getSession()->get(self::RECOVERY_TOKEN_STEP_UP_GIVEN_IDENTIFIER);
+        return $this->requestStack->getSession()->get(self::RECOVERY_TOKEN_STEP_UP_GIVEN_IDENTIFIER) === $identityId;
     }
 
-    public function setStepUpGiven(bool $given): void
+    public function setStepUpGiven(string $identityId): void
     {
-        $this->requestStack->getSession()->set(self::RECOVERY_TOKEN_STEP_UP_GIVEN_IDENTIFIER, $given);
+        $this->requestStack->getSession()->set(self::RECOVERY_TOKEN_STEP_UP_GIVEN_IDENTIFIER, $identityId);
+    }
+
+    public function reset(): void
+    {
+        $session = $this->requestStack->getSession();
+        foreach ([
+            self::RECOVERY_TOKEN_STEP_UP_REQUEST_ID_IDENTIFIER,
+            self::RECOVERY_TOKEN_STEP_UP_GIVEN_IDENTIFIER,
+            self::RECOVERY_TOKEN_REGISTRATION_IDENTIFIER,
+            self::RECOVERY_TOKEN_RETURN_TO_IDENTIFIER,
+            self::SAFE_STORE_SESSION_NAME,
+        ] as $key) {
+            $session->remove($key);
+        }
     }
 
     public function resetStepUpGiven(): void

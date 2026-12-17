@@ -55,8 +55,11 @@ class SafeStoreService
         $apiCommand->recoveryTokenId = Uuid::generate();
         $apiCommand->secret = $command->secret->display();
         $this->stateStore->forget();
-        $this->stateStore->tokenCreatedDuringSecondFactorRegistration();
-        return $this->commandService->execute($apiCommand);
+        $result = $this->commandService->execute($apiCommand);
+        if (!$result->getErrors()) {
+            $this->stateStore->tokenCreatedDuringSecondFactorRegistration($apiCommand->recoveryTokenId);
+        }
+        return $result;
     }
 
     public function revokeRecoveryToken(RevokeRecoveryTokenCommand $command): ExecutionResult
@@ -67,9 +70,9 @@ class SafeStoreService
         return $this->commandService->execute($apiCommand);
     }
 
-    public function wasSafeStoreTokenCreatedDuringSecondFactorRegistration(): bool
+    public function wasSafeStoreTokenCreatedDuringSecondFactorRegistration(string $recoveryTokenId): bool
     {
-        return $this->stateStore->wasRecoveryTokenCreatedDuringSecondFactorRegistration();
+        return $this->stateStore->wasRecoveryTokenCreatedDuringSecondFactorRegistration($recoveryTokenId);
     }
 
     /**
