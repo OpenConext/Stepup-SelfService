@@ -143,9 +143,9 @@ class SmsRecoveryTokenService
         return ProofOfPossessionResult::recoveryTokenCreated($command->recoveryTokenId);
     }
 
-    public function wasTokenCreatedDuringSecondFactorRegistration(): bool
+    public function wasTokenCreatedDuringSecondFactorRegistration(string $recoveryTokenId): bool
     {
-        return $this->stateHandler->wasRecoveryTokenCreatedDuringSecondFactorRegistration();
+        return $this->stateHandler->wasRecoveryTokenCreatedDuringSecondFactorRegistration($recoveryTokenId);
     }
 
     public function forgetTokenCreatedDuringSecondFactorRegistration(): void
@@ -153,9 +153,9 @@ class SmsRecoveryTokenService
         $this->stateHandler->forgetTokenCreatedDuringSecondFactorRegistration();
     }
 
-    public function tokenCreatedDuringSecondFactorRegistration(): void
+    public function tokenCreatedDuringSecondFactorRegistration(string $recoveryTokenId): void
     {
-        $this->stateHandler->tokenCreatedDuringSecondFactorRegistration();
+        $this->stateHandler->tokenCreatedDuringSecondFactorRegistration($recoveryTokenId);
     }
 
     public function forgetRecoveryTokenState(): void

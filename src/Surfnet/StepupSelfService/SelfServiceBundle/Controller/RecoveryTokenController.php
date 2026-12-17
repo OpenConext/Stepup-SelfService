@@ -112,7 +112,7 @@ class RecoveryTokenController extends AbstractController
     )]
     public function createSafeStore(Request $request): Response
     {
-        if (!$this->recoveryTokenService->wasStepUpGiven()) {
+        if (!$this->recoveryTokenService->wasStepUpGiven($this->getUser()->getIdentity())) {
             $this->recoveryTokenService->setReturnTo(RecoveryTokenState::RECOVERY_TOKEN_RETURN_TO_CREATE_SAFE_STORE);
             return $this->forward("Surfnet\StepupSelfService\SelfServiceBundle\Controller\RecoveryTokenController::stepUp");
         }
@@ -162,7 +162,7 @@ class RecoveryTokenController extends AbstractController
     )]
     public function createSms(Request $request): Response
     {
-        if (!$this->recoveryTokenService->wasStepUpGiven()) {
+        if (!$this->recoveryTokenService->wasStepUpGiven($this->getUser()->getIdentity())) {
             $this->recoveryTokenService->setReturnTo(RecoveryTokenState::RECOVERY_TOKEN_RETURN_TO_CREATE_SMS);
             return $this->forward("Surfnet\StepupSelfService\SelfServiceBundle\Controller\RecoveryTokenController::stepUp");
         }
@@ -188,7 +188,10 @@ class RecoveryTokenController extends AbstractController
     )]
     public function proveSmsPossession(Request $request): Response
     {
-        $this->recoveryTokenService->resetStepUpGiven();
+        if (!$this->recoveryTokenService->wasStepUpGiven($this->getUser()->getIdentity())) {
+            $this->addFlash('error', 'ss.recovery_token.step_up.failed');
+            return $this->redirectToRoute('ss_second_factor_list');
+        }
         return $this->handleSmsProofOfPossession(
             $request,
             'registration/self_asserted_tokens/sms_prove_possession.html.twig',
@@ -200,9 +203,7 @@ class RecoveryTokenController extends AbstractController
      * Recovery Tokens: delete a recovery token
      *
      * Regardless of token type, the recovery token in possession of an Identity
-     * is revoked.
-     *
-     * Note: A stepup authentication is required to perform this action.
+     * is revoked. No authentication is required, losing a recovery token never grants access.
      */
     #[Route(
         path: '/recovery-token/delete/{recoveryTokenId}',
@@ -303,9 +304,9 @@ class RecoveryTokenController extends AbstractController
             }
         } catch (Exception) {
             $this->addFlash('error', 'ss.recovery_token.step_up.failed');
+            return $this->redirectToRoute('ss_second_factor_list');
         }
-        // Store step-up was given in state
-        $this->recoveryTokenService->stepUpGiven();
+        $this->recoveryTokenService->stepUpGiven($this->getUser()->getIdentity());
         $returnTo = $this->recoveryTokenService->returnTo();
         return $this->redirectToRoute($returnTo->getRoute(), $returnTo->getParameters());
     }

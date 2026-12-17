@@ -180,7 +180,9 @@ class SelfAssertedTokensController extends AbstractController
 
         switch ($token->type) {
             case "sms":
-                if ($this->smsService->wasTokenCreatedDuringSecondFactorRegistration()) {
+                if ($this->smsService->wasTokenCreatedDuringSecondFactorRegistration($recoveryTokenId)
+                    && $this->isOnlyRecoveryToken($identity, $recoveryTokenId)
+                ) {
                     // Forget we created the recovery token during token registration. Next time Identity
                     // must fill its password.
                     $this->smsService->forgetTokenCreatedDuringSecondFactorRegistration();
@@ -211,7 +213,9 @@ class SelfAssertedTokensController extends AbstractController
                 );
             case "safe-store":
                 // No authentication of the safe store token is required if created during SF token registration
-                if ($this->safeStoreService->wasSafeStoreTokenCreatedDuringSecondFactorRegistration()) {
+                if ($this->safeStoreService->wasSafeStoreTokenCreatedDuringSecondFactorRegistration($recoveryTokenId)
+                    && $this->isOnlyRecoveryToken($identity, $recoveryTokenId)
+                ) {
                     // Forget we created the safe-store recovery token during token registration. Next time Identity
                     // must fill its password.
                     $this->safeStoreService->forgetSafeStoreTokenCreatedDuringSecondFactorRegistration();
@@ -263,6 +267,7 @@ class SelfAssertedTokensController extends AbstractController
         $this->logger->info('Determining which recovery token are available');
         $identity = $this->getUser()->getIdentity();
         $this->assertSecondFactorInPossession($secondFactorId, $identity);
+        $this->assertFirstSelfAssertedTokenRegistration($identity);
         $this->assertNoRecoveryTokens($identity);
 
         $secondFactor = $this->secondFactorService->findOneVerified($secondFactorId);
@@ -373,7 +378,8 @@ class SelfAssertedTokensController extends AbstractController
     {
         $identity = $this->getUser()->getIdentity();
         $this->assertSecondFactorInPossession($secondFactorId, $identity);
-        $this->assertNoRecoveryTokenOfType('safe-store', $identity);
+        $this->assertFirstSelfAssertedTokenRegistration($identity);
+        $this->assertNoRecoveryTokens($identity);
 
         $secret = $this->safeStoreService->produceSecret();
         $command = new PromiseSafeStorePossessionCommand();
@@ -416,6 +422,7 @@ class SelfAssertedTokensController extends AbstractController
     )]
     public function registerRecoveryTokenSms(Request $request, string $secondFactorId): Response
     {
+        $this->assertFirstSelfAssertedTokenRegistration($this->getUser()->getIdentity());
         return $this->handleSmsChallenge(
             $request,
             'registration/self_asserted_tokens/recovery_token_sms.html.twig',
@@ -437,12 +444,50 @@ class SelfAssertedTokensController extends AbstractController
     )]
     public function registerRecoveryTokenSmsProofOfPossession(Request $request, string $secondFactorId): Response
     {
+        $this->assertFirstSelfAssertedTokenRegistration($this->getUser()->getIdentity());
         return $this->handleSmsProofOfPossession(
             $request,
             'registration/self_asserted_tokens/registration_sms_prove_possession.html.twig',
             'ss_second_factor_self_asserted_tokens',
             $secondFactorId
         );
+    }
+
+    /**
+     * Recovery tokens may be created without authentication only during the very first self-asserted token
+     * registration. Middleware only allows recovery token management for an Identity that possessed a self-asserted
+     * token before (also after revocation), in which case a LoA 1.5 authentication is required instead.
+     */
+    private function assertFirstSelfAssertedTokenRegistration(Identity $identity): void
+    {
+        if (!$this->isSelfAssertedTokenRegistrationAllowed($identity)) {
+            throw $this->createAccessDeniedException(
+                sprintf(
+                    'Identity "%s" is not allowed to register a self-asserted token, creating a recovery token ' .
+                    'during self-asserted token registration is not allowed.',
+                    $identity->id
+                )
+            );
+        }
+        if ($this->authorizationService->mayRegisterRecoveryTokens($identity)) {
+            throw $this->createAccessDeniedException(
+                sprintf(
+                    'Identity "%s" previously possessed a self-asserted token, creating a recovery token ' .
+                    'during self-asserted token registration is not allowed. Authentication is required.',
+                    $identity->id
+                )
+            );
+        }
+    }
+
+    /**
+     * Authentication of a recovery token may only be skipped for the very first recovery token of an Identity.
+     * An Identity that already had a recovery token must always prove possession of one.
+     */
+    private function isOnlyRecoveryToken(Identity $identity, string $recoveryTokenId): bool
+    {
+        $tokens = $this->recoveryTokenService->getRecoveryTokensForIdentity($identity);
+        return count($tokens) === 1 && reset($tokens)->recoveryTokenId === $recoveryTokenId;
     }
 
     private function invokeSelfAssertedTokenRegistrationCommand(string $secondFactorId, string $recoveryTokenId): bool

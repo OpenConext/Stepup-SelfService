@@ -129,14 +129,14 @@ readonly class RecoveryTokenService
         $this->stateStore->deleteStepUpRequest();
     }
 
-    public function wasStepUpGiven(): bool
+    public function wasStepUpGiven(Identity $identity): bool
     {
-        return $this->stateStore->getStepUpGiven();
+        return $this->stateStore->getStepUpGiven((string) $identity->id);
     }
 
-    public function stepUpGiven(): void
+    public function stepUpGiven(Identity $identity): void
     {
-        $this->stateStore->setStepUpGiven(true);
+        $this->stateStore->setStepUpGiven((string) $identity->id);
     }
 
     public function setReturnTo(string $route, array $parameters = []): void
