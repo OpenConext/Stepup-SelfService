@@ -25,7 +25,8 @@ use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 use Symfony\Component\Security\Http\Event\LoginSuccessEvent;
 
 /**
- * Clear recovery token state on login
+ * A new login can be started in an existing session, and Symfony keeps the session data on login. Recovery token
+ * state from an earlier login must never carry over to the new login.
  */
 readonly class ResetRecoveryTokenStateOnLoginListener
 {
