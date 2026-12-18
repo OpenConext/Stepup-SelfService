@@ -50,10 +50,7 @@ trait RecoveryTokenControllerTrait
         ?string $secondFactorId = null
     ): Response {
         $identity = $this->getUser()->getIdentity();
-        $this->assertNoRecoveryTokenOfType('sms', $identity);
-        if ($secondFactorId) {
-            $this->assertSecondFactorInPossession($secondFactorId, $identity);
-        }
+        $this->assertMayCreateRecoveryToken('sms', $identity, $secondFactorId);
         $command = new SendRecoveryTokenSmsChallengeCommand();
         $form = $this->createForm(SendSmsChallengeType::class, $command)->handleRequest($request);
         $otpRequestsRemaining = $this->smsService
@@ -110,11 +107,7 @@ trait RecoveryTokenControllerTrait
             return $this->redirectToRoute('ss_recovery_token_sms');
         }
         $identity = $this->getUser()->getIdentity();
-        $this->assertNoRecoveryTokenOfType('sms', $identity);
-
-        if ($secondFactorId) {
-            $this->assertSecondFactorInPossession($secondFactorId, $identity);
-        }
+        $this->assertMayCreateRecoveryToken('sms', $identity, $secondFactorId);
 
         $command = new VerifySmsRecoveryTokenChallengeCommand();
         $command->identity = $identity->id;
@@ -133,7 +126,11 @@ trait RecoveryTokenControllerTrait
             $result = $this->smsService->provePossession($command);
             if ($result->isSuccessful()) {
                 $this->smsService->forgetRecoveryTokenState();
-                $this->smsService->tokenCreatedDuringSecondFactorRegistration();
+                if ($secondFactorId) {
+                    $this->smsService->tokenCreatedDuringSecondFactorRegistration((string)$result->recoveryTokenId());
+                } else {
+                    $this->recoveryTokenService->resetStepUpGiven();
+                }
 
                 $this->smsService->clearSmsVerificationState(SmsRecoveryTokenService::REGISTRATION_RECOVERY_TOKEN_ID);
                 $urlParameter = [];
@@ -192,6 +189,21 @@ trait RecoveryTokenControllerTrait
                 )
             );
         }
+    }
+
+    /**
+     * During second factor registration ($secondFactorId is set) there is no step-up authentication, so a recovery
+     * token may only be created when the Identity has none at all. Outside the registration flow a step-up is
+     * required and one token per type is allowed.
+     */
+    private function assertMayCreateRecoveryToken(string $type, Identity $identity, ?string $secondFactorId): void
+    {
+        if ($secondFactorId) {
+            $this->assertSecondFactorInPossession($secondFactorId, $identity);
+            $this->assertNoRecoveryTokens($identity);
+            return;
+        }
+        $this->assertNoRecoveryTokenOfType($type, $identity);
     }
 
     private function assertNoRecoveryTokenOfType(string $type, Identity $identity): void

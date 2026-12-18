@@ -27,9 +27,11 @@ use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Surfnet\StepupBundle\Service\LoaResolutionService;
+use Surfnet\StepupMiddlewareClient\Identity\Dto\RecoveryToken;
 use Surfnet\StepupMiddlewareClientBundle\Identity\Dto\Identity;
 use Surfnet\StepupMiddlewareClientBundle\Identity\Service\RecoveryTokenService as MiddlewareRecoveryTokenService;
 use Surfnet\StepupSelfService\SelfServiceBundle\Controller\SelfAssertedTokensController;
+use Surfnet\StepupSelfService\SelfServiceBundle\Exception\LogicException;
 use Surfnet\StepupSelfService\SelfServiceBundle\Security\Authentication\AuthenticatedIdentity;
 use Surfnet\StepupSelfService\SelfServiceBundle\Service\AuthorizationService;
 use Surfnet\StepupSelfService\SelfServiceBundle\Service\SecondFactorService;
@@ -58,6 +60,7 @@ class SelfAssertedTokensControllerTest extends TestCase
 
     private MiddlewareRecoveryTokenService&MockInterface $middlewareRecoveryTokenService;
     private SmsRecoveryTokenService&MockInterface $smsService;
+    private SafeStoreService&MockInterface $safeStoreService;
     private SecondFactorService&MockInterface $secondFactorService;
     private AuthorizationService&MockInterface $authorizationService;
     private LoggerInterface&MockInterface $logger;
@@ -68,11 +71,14 @@ class SelfAssertedTokensControllerTest extends TestCase
     {
         $identity = new Identity();
         $identity->id = 'identity-1';
+        $identity->institution = 'institution-1';
 
         $this->middlewareRecoveryTokenService = m::mock(MiddlewareRecoveryTokenService::class);
         $this->smsService = m::mock(SmsRecoveryTokenService::class);
         $this->secondFactorService = m::mock(SecondFactorService::class);
         $this->authorizationService = m::mock(AuthorizationService::class);
+        $this->authorizationService->shouldReceive('mayRegisterRecoveryTokens')->andReturn(false)->byDefault();
+        $this->authorizationService->shouldReceive('mayRegisterSelfAssertedTokens')->andReturn(true)->byDefault();
         $this->logger = m::spy(LoggerInterface::class);
 
         $this->secondFactorService
@@ -81,9 +87,12 @@ class SelfAssertedTokensControllerTest extends TestCase
             ->andReturn(true);
         $this->middlewareRecoveryTokenService
             ->shouldReceive('findAllFor')
-            ->andReturn([(object)['recoveryTokenId' => self::RECOVERY_TOKEN_ID]]);
+            ->andReturn([(object)['recoveryTokenId' => self::RECOVERY_TOKEN_ID]])
+            ->byDefault();
+        $this->middlewareRecoveryTokenService->shouldReceive('hasRecoveryToken')->andReturn(true)->byDefault();
 
-        $safeStoreService = m::mock(SafeStoreService::class);
+        $this->safeStoreService = m::mock(SafeStoreService::class);
+        $safeStoreService = $this->safeStoreService;
 
         $tokenStorage = new TokenStorage();
         $tokenStorage->setToken(
@@ -203,6 +212,108 @@ class SelfAssertedTokensControllerTest extends TestCase
 
         self::assertSame('/ss_second_factor_new_recovery_token', $response->headers->get('Location'));
         self::assertSame([], $this->flashBag->peekAll());
+    }
+
+    public function test_safe_store_creation_during_registration_is_refused_when_identity_has_a_recovery_token(): void
+    {
+        $this->safeStoreService->shouldNotReceive('produceSecret');
+        $this->safeStoreService->shouldNotReceive('promisePossession');
+
+        $this->expectException(LogicException::class);
+
+        $this->controller->registerCreateRecoveryTokenSafeStore(new Request(), self::SECOND_FACTOR_ID);
+    }
+
+    public function test_sms_creation_during_registration_is_refused_when_identity_has_a_recovery_token(): void
+    {
+        $this->smsService->shouldNotReceive('sendChallenge');
+
+        $this->expectException(LogicException::class);
+
+        $this->controller->registerRecoveryTokenSms(new Request(), self::SECOND_FACTOR_ID);
+    }
+
+    public function test_sms_proof_of_possession_during_registration_is_refused_when_identity_has_a_recovery_token(): void
+    {
+        $this->smsService->shouldReceive('hasSmsVerificationState')->andReturn(true);
+        $this->smsService->shouldNotReceive('provePossession');
+
+        $this->expectException(LogicException::class);
+
+        $this->controller->registerRecoveryTokenSmsProofOfPossession(new Request(), self::SECOND_FACTOR_ID);
+    }
+
+    public function test_authentication_is_skipped_for_the_one_and_only_recovery_token_created_during_registration(): void
+    {
+        $this->givenRecoveryTokens('sms', self::RECOVERY_TOKEN_ID);
+        $this->smsService->shouldReceive('wasTokenCreatedDuringSecondFactorRegistration')->andReturn(true);
+        $this->smsService->shouldReceive('forgetTokenCreatedDuringSecondFactorRegistration')->once();
+        $this->secondFactorService->shouldReceive('findOneVerified')->andReturn(null);
+        $this->secondFactorService->shouldReceive('registerSelfAssertedToken')->once()->andReturn(true);
+        $this->smsService->shouldNotReceive('authenticate');
+
+        $this->controller->selfAssertedTokenRegistrationRecoveryToken(
+            new Request(),
+            self::SECOND_FACTOR_ID,
+            self::RECOVERY_TOKEN_ID,
+        );
+    }
+
+    public function test_authentication_is_skipped_for_the_one_and_only_safe_store_token_created_during_registration(): void
+    {
+        $this->givenRecoveryTokens('safe-store', self::RECOVERY_TOKEN_ID);
+        $this->safeStoreService->shouldReceive('wasSafeStoreTokenCreatedDuringSecondFactorRegistration')->andReturn(true);
+        $this->safeStoreService->shouldReceive('forgetSafeStoreTokenCreatedDuringSecondFactorRegistration')->once();
+        $this->secondFactorService->shouldReceive('findOneVerified')->andReturn(null);
+        $this->secondFactorService->shouldReceive('registerSelfAssertedToken')->once()->andReturn(true);
+
+        $this->controller->selfAssertedTokenRegistrationRecoveryToken(
+            new Request(),
+            self::SECOND_FACTOR_ID,
+            self::RECOVERY_TOKEN_ID,
+        );
+    }
+
+    public function test_authentication_is_required_when_identity_has_more_than_one_recovery_token(): void
+    {
+        $this->givenRecoveryTokens('sms', self::RECOVERY_TOKEN_ID, 'rt-2');
+        $this->smsService->shouldReceive('wasTokenCreatedDuringSecondFactorRegistration')->andReturn(true);
+        $this->secondFactorService->shouldNotReceive('registerSelfAssertedToken');
+        $this->smsService->shouldReceive('authenticate')->once();
+
+        $response = $this->controller->selfAssertedTokenRegistrationRecoveryToken(
+            new Request(),
+            self::SECOND_FACTOR_ID,
+            self::RECOVERY_TOKEN_ID,
+        );
+
+        self::assertSame(
+            '/ss_second_factor_self_asserted_tokens_recovery_token_sms',
+            $response->headers->get('Location'),
+        );
+    }
+
+    private function recoveryToken(string $recoveryTokenId, string $type): RecoveryToken
+    {
+        $token = new RecoveryToken();
+        $token->recoveryTokenId = $recoveryTokenId;
+        $token->type = $type;
+        $token->identifier = '+31 (0) 612345678';
+        return $token;
+    }
+
+    private function givenRecoveryTokens(string $type, string ...$recoveryTokenIds): void
+    {
+        $this->authorizationService->shouldReceive('mayRegisterSelfAssertedTokens')->andReturn(true);
+        $tokens = [];
+        foreach ($recoveryTokenIds as $index => $recoveryTokenId) {
+            $tokens[$type . $index] = $this->recoveryToken($recoveryTokenId, $type);
+        }
+        $this->middlewareRecoveryTokenService->shouldReceive('findAllFor')->andReturn($tokens);
+        $this->middlewareRecoveryTokenService
+            ->shouldReceive('findOne')
+            ->with(self::RECOVERY_TOKEN_ID)
+            ->andReturn(reset($tokens));
     }
 
     private function assertDeniedRedirect(mixed $response): void

@@ -22,6 +22,7 @@ namespace Surfnet\StepupSelfService\SelfServiceBundle\Service\SelfAssertedTokens
 
 /**
  * @SuppressWarnings("PHPMD.TooManyMethods")
+ * @SuppressWarnings("PHPMD.TooManyPublicMethods")
  */
 final readonly class ProofOfPossessionResult
 {
@@ -62,6 +63,11 @@ final readonly class ProofOfPossessionResult
     public static function tooManyAttempts(): ProofOfPossessionResult
     {
         return new self(self::STATUS_TOO_MANY_ATTEMPTS);
+    }
+
+    public function recoveryTokenId(): ?string
+    {
+        return $this->recoveryTokenId;
     }
 
     public function isSuccessful(): bool
